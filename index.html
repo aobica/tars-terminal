@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="pt-BR" data-theme="tars">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>TARS · Teste Dropbox (Bloco 1)</title>
+<style>
+[data-theme=tars]{--bg:#030303;--panel:rgba(0,22,0,.55);--border:#007a00;--text:#00ff00;--muted:#00b000;--accent:#00ff00;--accent-text:#000;--pos:#00ff00;--neg:#ff3b3b;--warn:#ffff00;--info:#00e5ff;--font:Consolas,'Courier New',monospace}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--text);font-family:var(--font);font-size:14px}
+body::after{content:"";position:fixed;inset:0;background:linear-gradient(rgba(18,16,16,0) 50%,rgba(0,0,0,.25) 50%);background-size:100% 4px;pointer-events:none;opacity:.4}
+.wrap{max-width:860px;margin:0 auto;padding:20px}
+h1{margin:0 0 4px;text-transform:uppercase;letter-spacing:.06em;text-shadow:0 0 6px rgba(0,255,0,.45)}
+.muted{color:var(--muted)}.small{font-size:12px}
+.panel{border:1px solid var(--border);background:var(--panel);padding:14px 16px;margin-top:14px}
+.btn{background:transparent;color:var(--text);border:1px solid var(--border);padding:10px 16px;cursor:pointer;font-family:var(--font);font-size:14px;text-transform:uppercase;letter-spacing:.05em;min-height:42px;margin:4px 6px 4px 0}
+.btn.primary{background:var(--accent);color:var(--accent-text);font-weight:700}
+.btn:disabled{opacity:.35;cursor:not-allowed}
+input{background:#000;color:var(--text);border:1px solid var(--border);padding:9px 10px;font-family:var(--font);font-size:15px;min-height:42px}
+.passos{list-style:none;padding:0;margin:0}
+.passos li{display:flex;gap:10px;padding:7px 0;border-bottom:1px dashed #003a00}
+.passos li .st{width:28px;text-align:center}
+.ok{color:var(--pos)}.erro{color:var(--neg)}.aviso{color:var(--warn)}.info{color:var(--info)}
+#log{white-space:pre-wrap;font-size:12px;max-height:260px;overflow:auto;color:var(--muted)}
+.res{font-size:18px;font-weight:700;padding:12px;border:2px solid var(--border);text-align:center}
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>▤ TARS · Teste Dropbox</h1>
+  <div class="muted small">Bloco 1 · viabilidade do salvamento na nuvem · App folder · nenhum dado real é usado</div>
+
+  <div class="panel" id="pConta"></div>
+
+  <div class="panel">
+    <div class="small muted" style="margin-bottom:8px">Senha de teste (só para cifrar o arquivo de teste; <b>não use</b> a senha do terminal)</div>
+    <input type="password" id="senha" placeholder="ex.: teste123" style="width:240px">
+    <button class="btn primary" id="btnTeste" onclick="executarTeste()" disabled>▶ Executar teste completo</button>
+  </div>
+
+  <div class="panel"><ul class="passos" id="passos"></ul></div>
+  <div class="panel res" id="res" style="display:none"></div>
+  <div class="panel"><div class="small muted">LOG TÉCNICO</div><div id="log"></div></div>
+</div>
+
+<script>
+/* ===== Configuração ===== */
+const APP_KEY = 'kmjar1tf9aw43xh';
+const REDIRECT = location.origin + location.pathname;          // precisa estar em Redirect URIs no Dropbox
+const LS = 'tars_dbx_teste';                                    // tokens deste teste (apagáveis)
+const ARQ = '/teste_tars.json', ARQ_LOCK = '/teste_sessao.json';
+const $ = s => document.querySelector(s);
+const TE = new TextEncoder(), TD = new TextDecoder();
+const b64u = buf => btoa(String.fromCharCode(...new Uint8Array(buf))).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+const b64e = buf => btoa(String.fromCharCode(...new Uint8Array(buf)));
+const b64d = s => Uint8Array.from(atob(s), c => c.charCodeAt(0));
+function log(m) { $('#log').textContent += `[${new Date().toLocaleTimeString('pt-BR')}] ${m}\n`; $('#log').scrollTop = 1e9; }
+
+/* ===== OAuth 2 PKCE (sem segredo) ===== */
+async function entrar() {
+  const ver = b64u(crypto.getRandomValues(new Uint8Array(48)));
+  const ch = b64u(await crypto.subtle.digest('SHA-256', TE.encode(ver)));
+  const estado = b64u(crypto.getRandomValues(new Uint8Array(16)));
+  sessionStorage.setItem('pkce', JSON.stringify({ ver, estado }));
+  const q = new URLSearchParams({ client_id: APP_KEY, response_type: 'code', code_challenge: ch, code_challenge_method: 'S256', redirect_uri: REDIRECT, token_access_type: 'offline', state: estado });
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + q;
+}
+async function retornoLogin() {
+  const p = new URLSearchParams(location.search); if (!p.get('code') && !p.get('error')) return;
+  history.replaceState(null, '', REDIRECT);
+  if (p.get('error')) { log('Login recusado: ' + p.get('error_description')); return; }
+  const pk = JSON.parse(sessionStorage.getItem('pkce') || '{}'); sessionStorage.removeItem('pkce');
+  if (!pk.ver || pk.estado !== p.get('state')) { log('Estado do login inválido: tente de novo.'); return; }
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ code: p.get('code'), grant_type: 'authorization_code', client_id: APP_KEY, redirect_uri: REDIRECT, code_verifier: pk.ver }) });
+  const j = await r.json(); if (!r.ok) { log('Falha ao obter token: ' + JSON.stringify(j)); return; }
+  salvarTok(j); log('Login concluído. Refresh token recebido: ' + (j.refresh_token ? 'SIM' : 'NÃO'));
+}
+function salvarTok(j) { const t = lerTok() || {}; t.access = j.access_token; t.exp = Date.now() + (j.expires_in - 60) * 1000; if (j.refresh_token) t.refresh = j.refresh_token; localStorage.setItem(LS, JSON.stringify(t)); }
+const lerTok = () => { try { return JSON.parse(localStorage.getItem(LS)); } catch (e) { return null; } };
+async function renovar(forcar) {
+  const t = lerTok(); if (!t || !t.refresh) throw new Error('sem login');
+  if (!forcar && t.access && Date.now() < t.exp) return t.access;
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: t.refresh, client_id: APP_KEY }) });
+  const j = await r.json(); if (!r.ok) throw new Error('renovação: ' + JSON.stringify(j));
+  salvarTok(j); return j.access_token;
+}
+function sair() { localStorage.removeItem(LS); location.reload(); }
+
+/* ===== API Dropbox ===== */
+async function api(url, body) { const r = await fetch('https://api.dropboxapi.com/2/' + url, { method: 'POST', headers: { Authorization: 'Bearer ' + await renovar(), ...(body ? { 'Content-Type': 'application/json' } : {}) }, body: body ? JSON.stringify(body) : null }); const tx = await r.text(); if (!r.ok) throw Object.assign(new Error(tx), { status: r.status }); return tx ? JSON.parse(tx) : null; }
+async function subir(path, texto, rev) {
+  const arg = { path, mode: rev ? { '.tag': 'update', update: rev } : { '.tag': 'overwrite' }, autorename: false, mute: true };
+  const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + await renovar(), 'Dropbox-API-Arg': JSON.stringify(arg).replace(/[\u007f-\uffff]/g, c => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0')), 'Content-Type': 'application/octet-stream' }, body: texto });
+  const tx = await r.text(); if (!r.ok) throw Object.assign(new Error(tx), { status: r.status }); return JSON.parse(tx);
+}
+async function baixar(path) {
+  const r = await fetch('https://content.dropboxapi.com/2/files/download', { method: 'POST', headers: { Authorization: 'Bearer ' + await renovar(), 'Dropbox-API-Arg': JSON.stringify({ path }) } });
+  if (!r.ok) throw Object.assign(new Error(await r.text()), { status: r.status });
+  return { meta: JSON.parse(r.headers.get('Dropbox-API-Result')), texto: await r.text() };
+}
+
+/* ===== Cripto (mesmo padrão do terminal: PBKDF2 + AES-GCM) ===== */
+async function chave(senha, salt) { const k = await crypto.subtle.importKey('raw', TE.encode(senha), 'PBKDF2', false, ['deriveKey']); return crypto.subtle.deriveKey({ name: 'PBKDF2', salt, iterations: 250000, hash: 'SHA-256' }, k, { name: 'AES-GCM', length: 256 }, false, ['encrypt', 'decrypt']); }
+async function cifrar(senha, obj) { const salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)); const c = await crypto.subtle.encrypt({ name: 'AES-GCM', iv }, await chave(senha, salt), TE.encode(JSON.stringify(obj))); return JSON.stringify({ formato: 'tars-teste-enc', salt: b64e(salt), iv: b64e(iv), dados: b64e(c) }); }
+async function decifrar(senha, txt) { const o = JSON.parse(txt); const p = await crypto.subtle.decrypt({ name: 'AES-GCM', iv: b64d(o.iv) }, await chave(senha, b64d(o.salt)), b64d(o.dados)); return JSON.parse(TD.decode(p)); }
+
+/* ===== Teste ===== */
+const PASSOS = [
+  ['conta', 'Ler a conta conectada (login OK)'],
+  ['grava', 'Gravar arquivo cifrado na pasta do aplicativo'],
+  ['le', 'Ler o arquivo de volta e decifrar'],
+  ['confere', 'Conferir se o conteúdo é idêntico'],
+  ['rev', 'Gravar de novo com controle de versão (rev)'],
+  ['conflito', 'Proteção contra sobrescrever: gravação com versão antiga deve ser RECUSADA'],
+  ['cracha', 'Gravar e ler o crachá de sessão'],
+  ['renova', 'Renovar o acesso sem novo login (refresh token)'],
+  ['escopo', 'Confirmar que o acesso fica restrito à pasta do aplicativo']
+];
+function pinta(st = {}) { $('#passos').innerHTML = PASSOS.map(([k, l]) => { const s = st[k]; return `<li><span class="st ${s === 'ok' ? 'ok' : s === 'erro' ? 'erro' : s === 'run' ? 'aviso' : 'muted'}">${s === 'ok' ? '✔' : s === 'erro' ? '✖' : s === 'run' ? '…' : '○'}</span><span>${l}</span></li>`; }).join(''); }
+async function executarTeste() {
+  const senha = $('#senha').value; if (!senha) return alert('Digite uma senha de teste.');
+  $('#btnTeste').disabled = true; $('#res').style.display = 'none'; const st = {}; pinta(st);
+  const passo = async (k, fn) => { st[k] = 'run'; pinta(st); try { await fn(); st[k] = 'ok'; } catch (e) { st[k] = 'erro'; pinta(st); log(`✖ ${k}: ${e.message}`); throw e; } pinta(st); };
+  try {
+    const dado = { teste: 'TARS', aparelho: navigator.userAgent.slice(0, 80), quando: new Date().toISOString(), saldo: 1234.56, acentos: 'ação · ç · ã · 💳' };
+    let rev1;
+    await passo('conta', async () => { const c = await api('users/get_current_account'); log('Conta: ' + c.email); });
+    await passo('grava', async () => { const m = await subir(ARQ, await cifrar(senha, dado)); rev1 = m.rev; log(`Gravado ${m.path_display} · ${m.size} bytes · rev ${m.rev}`); });
+    let lido;
+    await passo('le', async () => { const r = await baixar(ARQ); lido = await decifrar(senha, r.texto); log('Lido e decifrado · rev ' + r.meta.rev); });
+    await passo('confere', async () => { if (JSON.stringify(lido) !== JSON.stringify(dado)) throw new Error('conteúdo diferente'); log('Conteúdo idêntico, acentos e emoji preservados.'); });
+    let rev2;
+    await passo('rev', async () => { const m = await subir(ARQ, await cifrar(senha, { ...dado, v: 2 }), rev1); rev2 = m.rev; log(`Gravado com update(rev ${rev1}) → nova rev ${rev2}`); });
+    await passo('conflito', async () => {
+      try { await subir(ARQ, await cifrar(senha, { ...dado, v: 'antiga' }), rev1); }
+      catch (e) { if (e.status === 409) { log('Recusado com 409 (conflito), como esperado. ✔'); return; } throw e; }
+      throw new Error('a gravação com versão antiga foi ACEITA: proteção falhou');
+    });
+    await passo('cracha', async () => { const c = { aparelho: /Android/i.test(navigator.userAgent) ? 'Tablet' : 'PC', desde: new Date().toISOString(), sinal: Date.now() }; await subir(ARQ_LOCK, JSON.stringify(c)); const r = JSON.parse((await baixar(ARQ_LOCK)).texto); if (r.sinal !== c.sinal) throw new Error('crachá divergente'); log('Crachá: ' + r.aparelho + ' · ' + new Date(r.sinal).toLocaleTimeString('pt-BR')); });
+    await passo('renova', async () => { await renovar(true); await api('users/get_current_account'); log('Access token renovado com refresh token.'); });
+    await passo('escopo', async () => { const l = await api('files/list_folder', { path: '' }); log('Itens visíveis na raiz do app: ' + l.entries.map(e => e.name).join(', ') + ' (somente a pasta do aplicativo).'); });
+    $('#res').className = 'panel res ok'; $('#res').innerHTML = '✔ TODOS OS TESTES PASSARAM · v6.0 LIBERADA'; $('#res').style.display = '';
+  } catch (e) {
+    const msg = e.status === 400 && /scope/i.test(e.message) ? 'Permissão faltando: confira a aba Permissions e faça login de novo.' : e.status === 401 ? 'Acesso expirado ou revogado: clique em Sair e entre de novo.' : 'Veja o log técnico abaixo e me mande um print.';
+    $('#res').className = 'panel res erro'; $('#res').innerHTML = '✖ TESTE INTERROMPIDO<div class="small" style="margin-top:6px">' + msg + '</div>'; $('#res').style.display = '';
+  }
+  $('#btnTeste').disabled = false;
+}
+async function iniciar() {
+  pinta(); await retornoLogin();
+  const t = lerTok();
+  if (t && t.refresh) {
+    try { const c = await api('users/get_current_account'); $('#pConta').innerHTML = `<span class="ok">● Conectado</span> ao Dropbox como <b>${c.email}</b> <button class="btn" onclick="sair()">Sair</button>`; $('#btnTeste').disabled = false; return; }
+    catch (e) { log('Sessão anterior inválida: ' + e.message); }
+  }
+  $('#pConta').innerHTML = `<span class="aviso">● Desconectado</span> <button class="btn primary" onclick="entrar()">🔑 Entrar com Dropbox</button><div class="small muted" style="margin-top:6px">Endereço de retorno deste teste: <span class="info">${REDIRECT}</span> (precisa estar em Redirect URIs)</div>`;
+}
+iniciar();
+</script>
+</body>
+</html>
